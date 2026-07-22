@@ -1,0 +1,23 @@
+{
+  "source": {
+    "dataKind": "fixture",
+    "database": "bilibili_test",
+    "tables": ["videos", "video_metric_snapshot"],
+    "exportedAt": "2026-07-21T04:00:00+08:00",
+    "expectedVideoCount": 3
+  },
+  "videos": [
+    { "bvid": "BVA", "title": "视频A", "publishedAt": "2026-07-20T10:00:00+08:00" },
+    { "bvid": "BVB", "title": "视频B", "publishedAt": "2026-07-20T11:00:00+08:00" },
+    { "bvid": "BVFUTURE", "title": "未来视频", "publishedAt": "2026-07-22T10:00:00+08:00" }
+  ],
+  "snapshots": [
+    { "runId": "r0", "collectedAt": "2026-07-21T00:00:00+08:00", "bvid": "BVA", "viewCount": 100 },
+    { "runId": "r0", "collectedAt": "2026-07-21T00:00:00+08:00", "bvid": "BVB", "viewCount": 200 },
+    { "runId": "r1", "collectedAt": "2026-07-21T00:42:00+08:00", "bvid": "BVA", "viewCount": 113 },
+    { "runId": "r2", "collectedAt": "2026-07-21T02:43:00+08:00", "bvid": "BVA", "viewCount": 305 },
+    { "runId": "r2", "collectedAt": "2026-07-21T02:43:00+08:00", "bvid": "BVB", "viewCount": 220 },
+    { "runId": "r3", "collectedAt": "2026-07-21T03:43:00+08:00", "bvid": "BVA", "viewCount": 300 },
+    { "runId": "r3", "collectedAt": "2026-07-21T03:43:00+08:00", "bvid": "BVB", "viewCount": 220 }
+  ]
+}

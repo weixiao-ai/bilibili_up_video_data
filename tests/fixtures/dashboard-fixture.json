@@ -1,0 +1,30 @@
+{
+  "source": {
+    "dataKind": "fixture",
+    "database": "bilibili_test",
+    "tables": ["videos", "video_metric_snapshot_test"],
+    "exportedAt": "2026-07-22T15:20:00+08:00",
+    "expectedVideoCount": 3
+  },
+  "videos": [
+    { "bvid": "BV11KKn6nEa7", "title": "最新一期fixture", "publishedAt": "2026-07-20T17:00:00+08:00" },
+    { "bvid": "BV1FIXTURE0002", "title": "历史视频样本二", "publishedAt": "2026-07-10T12:00:00+08:00" },
+    { "bvid": "BV1FIXTURE0003", "title": "历史视频样本三", "publishedAt": "2026-06-10T12:00:00+08:00" }
+  ],
+  "snapshots": [
+    { "runId": "fixture-1", "collectedAt": "2026-07-21T12:18:00+08:00", "bvid": "BV11KKn6nEa7", "viewCount": 12000 },
+    { "runId": "fixture-1", "collectedAt": "2026-07-21T12:18:00+08:00", "bvid": "BV1FIXTURE0002", "viewCount": 88000 },
+    { "runId": "fixture-1", "collectedAt": "2026-07-21T12:18:00+08:00", "bvid": "BV1FIXTURE0003", "viewCount": 56000 },
+    { "runId": "fixture-2", "collectedAt": "2026-07-21T13:18:00+08:00", "bvid": "BV11KKn6nEa7", "viewCount": 12620 },
+    { "runId": "fixture-2", "collectedAt": "2026-07-21T13:18:00+08:00", "bvid": "BV1FIXTURE0002", "viewCount": 88000 },
+    { "runId": "fixture-2", "collectedAt": "2026-07-21T13:18:00+08:00", "bvid": "BV1FIXTURE0003", "viewCount": 56040 },
+    { "runId": "fixture-3", "collectedAt": "2026-07-21T14:18:00+08:00", "bvid": "BV11KKn6nEa7", "viewCount": 13190 },
+    { "runId": "fixture-3", "collectedAt": "2026-07-21T14:18:00+08:00", "bvid": "BV1FIXTURE0002", "viewCount": 88000 },
+    { "runId": "fixture-4", "collectedAt": "2026-07-22T14:18:00+08:00", "bvid": "BV11KKn6nEa7", "viewCount": 15000 },
+    { "runId": "fixture-4", "collectedAt": "2026-07-22T14:18:00+08:00", "bvid": "BV1FIXTURE0002", "viewCount": 88100 },
+    { "runId": "fixture-4", "collectedAt": "2026-07-22T14:18:00+08:00", "bvid": "BV1FIXTURE0003", "viewCount": 56100 },
+    { "runId": "fixture-5", "collectedAt": "2026-07-22T15:18:00+08:00", "bvid": "BV11KKn6nEa7", "viewCount": 15620 },
+    { "runId": "fixture-5", "collectedAt": "2026-07-22T15:18:00+08:00", "bvid": "BV1FIXTURE0002", "viewCount": 88100 },
+    { "runId": "fixture-5", "collectedAt": "2026-07-22T15:18:00+08:00", "bvid": "BV1FIXTURE0003", "viewCount": 56140 }
+  ]
+}

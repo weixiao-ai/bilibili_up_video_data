@@ -1,0 +1,23 @@
+[Unit]
+Description=Bilibili Hourly Dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bilibili-dashboard
+Group=bilibili-dashboard
+WorkingDirectory=/opt/bilibili-hourly-dashboard
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/bilibili-hourly-dashboard.env
+ExecStart=/usr/bin/npm run start -- --hostname 127.0.0.1 --port 3002
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=/opt/bilibili-hourly-dashboard/.wrangler
+
+[Install]
+WantedBy=multi-user.target
