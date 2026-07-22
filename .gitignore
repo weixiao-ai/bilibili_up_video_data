@@ -77,3 +77,23 @@ next-env.d.ts
 /public/file.svg
 /public/globe.svg
 /public/window.svg
+
+# collector credentials, runtime state, caches, and exported data
+/collector/.env*
+!/collector/.env.example
+/collector/.venv/
+/collector/**/__pycache__/
+/collector/**/*.py[cod]
+/collector/.pytest_cache/
+/collector/LOCALAPPDATA/
+/collector/localappdata/
+/collector/output/
+/collector/exports/
+/collector/secrets/
+/collector/known_hosts
+/collector/*cookie*.txt
+/collector/*cookie*.json
+/collector/*token*.txt
+/collector/*token*.json
+/collector/*webhook*.txt
+/collector/*webhook*.json

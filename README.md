@@ -6,6 +6,8 @@
 
 当前版本由服务端只读查询 `bilibili_data_v2`，浏览器只调用同源 API，不接触数据库凭据。页面每 5 分钟自动刷新；标签页隐藏时暂停，重新可见后立即补刷一次。
 
+仓库同时包含服务器整点运行的方案 B 采集端，入口和部署说明见 [`collector/README.md`](collector/README.md)。采集端与看板使用不同的系统用户和数据库权限：采集端写两张业务表，看板仅只读。
+
 ## 运行与校验
 
 需要 Node.js 22.13.0 或更高版本：
@@ -27,6 +29,19 @@ npm run lint
 python -m unittest discover -s tests -p "test_*.py"
 npm run build
 node --experimental-strip-types --test tests/rendered-html.test.mjs
+python -m venv collector/.venv
+collector/.venv/Scripts/python -m pip install -r collector/requirements.txt
+$env:PYTHONPATH=(Resolve-Path collector).Path
+collector/.venv/Scripts/python -m unittest discover -s collector/tests -p "test_*.py"
+```
+
+在 Bash 中从仓库根目录执行采集器测试：
+
+```bash
+set -Eeuo pipefail
+python -m venv collector/.venv
+collector/.venv/bin/python -m pip install -r collector/requirements.txt
+PYTHONPATH="$PWD/collector" collector/.venv/bin/python -m unittest discover -s collector/tests -p 'test_*.py'
 ```
 
 ## 页面能力
@@ -65,6 +80,20 @@ node --experimental-strip-types --test tests/rendered-html.test.mjs
 
 现有 `video_metric_snapshot` 索引 `(bvid, snapshot_at)` 适合单视频时间序列。若后续慢查询证明扫描成本较高，建议评估 `(snapshot_at, run_id, bvid)` 复合索引以覆盖时间窗和批次筛选；当前仅提出建议，没有执行 DDL。
 
+## 采集到看板的链路
+
+整点任务由 [`collector/bilibili_final_video_test.py`](collector/bilibili_final_video_test.py) 执行：TikHub 每轮调用一次，仅发现新增 BV；视频详情和第一分P瞬时在线人数由 B站直连接口采集。采集结果以事务写入 `videos` 和 `video_metric_snapshot`，本看板再通过只读服务账户查询这两张表。
+
+推荐部署顺序：
+
+1. 先按 [`collector/README.md`](collector/README.md) 安装采集端，但不要启用 timer。
+2. 在服务器外部配置 `/etc/bilibili-collector.env`，显式执行一次 `--init-schema`，核对两表结构和备注。
+3. 手动运行一次 service，确认退出码为 0，并核对两表写入与飞书通知。
+4. 部署并验证本看板的只读 API、页面与静态资源。
+5. 最后显式启用 `bilibili-collector.timer`，让整点快照持续进入两张业务表。
+
+采集端安装脚本默认不会启动或启用 timer，避免在环境变量、数据库权限和通知尚未核对时自动采集。
+
 ## 离线导出（仅调试）
 
 导出器只执行 `SELECT`，读取 `bilibili_data_v2.videos` 与 `bilibili_data_v2.video_metric_snapshot`：
@@ -88,6 +117,7 @@ python scripts/export_bilibili_data_v2_dashboard.py
 - `app/server/dashboard-query.ts`：有限时间窗 SQL 与北京时间映射
 - `app/server/dashboard-service.ts`：缓存、并发去重与 last-good 回退
 - `app/server/db.ts`：MySQL 连接池配置
+- `collector/`：方案 B 两表采集器、systemd 单元、安装脚本和无网络单元测试
 - `scripts/export_bilibili_data_v2_dashboard.py`：真实库只读导出器
 - `tests/rendered-html.test.mjs`：页面与业务口径回归测试
 - `tests/test_exporter.py`：只读导出器测试

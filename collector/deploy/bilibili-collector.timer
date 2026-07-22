@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Bilibili Scheme B collector on every hour
+
+[Timer]
+OnCalendar=*-*-* *:00:00 Asia/Shanghai
+Persistent=true
+RandomizedDelaySec=0
+Unit=bilibili-collector.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,25 @@
+[Unit]
+Description=Bilibili Scheme B final two-table collector
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=bilibili-collector
+Group=bilibili-collector
+WorkingDirectory=/opt/bilibili-collector
+EnvironmentFile=/etc/bilibili-collector.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/bilibili-collector/.venv/bin/python /opt/bilibili-collector/bilibili_final_video_test.py
+TimeoutStartSec=50min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/bilibili-collector/output
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
