@@ -1,6 +1,7 @@
 import json
 import os
 import urllib.parse
+import urllib.error
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -16,7 +17,7 @@ from time_utils import beijing_now, epoch_to_beijing
 
 
 class RuntimeHelperTests(unittest.TestCase):
-    def test_tikhub_request_uses_pn_not_page(self):
+    def test_tikhub_request_uses_page_not_pn(self):
         response = MagicMock()
         response.__enter__.return_value.read.return_value = json.dumps(
             {"code": 200, "data": {"code": 0, "data": {"list": {"vlist": []}}}}
@@ -26,8 +27,30 @@ class RuntimeHelperTests(unittest.TestCase):
         query = urllib.parse.parse_qs(
             urllib.parse.urlparse(urlopen.call_args.args[0].full_url).query
         )
-        self.assertEqual(query["pn"], ["1"])
-        self.assertNotIn("page", query)
+        self.assertEqual(query["page"], ["1"])
+        self.assertNotIn("pn", query)
+
+    def test_tikhub_retries_transient_http_400(self):
+        failed = urllib.error.HTTPError(
+            "https://example.invalid", 400, "Bad Request", {}, None
+        )
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps(
+            {
+                "code": 200,
+                "data": {
+                    "code": 0,
+                    "data": {"list": {"vlist": [{"bvid": "BVRETRY0001"}]}},
+                },
+            }
+        ).encode()
+        with patch.object(
+            hourly.urllib.request, "urlopen", side_effect=[failed, response]
+        ) as urlopen, patch.object(hourly.time, "sleep") as sleep:
+            result = hourly.fetch_tikhub_latest_bvids("token")
+        self.assertEqual(result, ["BVRETRY0001"])
+        self.assertEqual(urlopen.call_count, 2)
+        sleep.assert_called_once_with(2)
 
     def test_wbi_shadow_fetches_every_page_and_verifies_count(self):
         keys = direct.WbiKeys("7cd084941338484aae1ad9425b84077c", "4932caff0ff746eab6f01bf08b70ac45")

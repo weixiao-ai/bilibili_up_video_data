@@ -56,23 +56,27 @@ def parse_tikhub_post_bvids(response: Any) -> list[str]:
 
 
 def fetch_tikhub_latest_bvids(token: str) -> list[str]:
-    """Call TikHub exactly once for page 1 of the creator upload list."""
-    params = {"uid": direct.DEFAULT_UID, "pn": 1, "order": "pubdate"}
+    """Fetch page 1, retrying TikHub's explicitly retryable HTTP 400 response."""
+    params = {"uid": direct.DEFAULT_UID, "page": 1, "order": "pubdate"}
     url = TIKHUB_BASE_URL + TIKHUB_POST_PATH + "?" + urllib.parse.urlencode(params)
-    request = urllib.request.Request(
-        url,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/json",
-            "User-Agent": "Bilibili-Scheme-B/1.0",
-        },
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        raise RuntimeError(f"TikHub HTTP {exc.code}") from exc
-    return parse_tikhub_post_bvids(payload)
+    for attempt in range(3):
+        request = urllib.request.Request(
+            url,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json",
+                "User-Agent": "Bilibili-Scheme-B/1.0",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            return parse_tikhub_post_bvids(payload)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 400 or attempt == 2:
+                raise RuntimeError(f"TikHub HTTP {exc.code}") from exc
+            time.sleep(2)
+    raise RuntimeError("TikHub request exhausted retries")
 
 
 def direct_workers() -> int:
