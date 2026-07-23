@@ -24,6 +24,23 @@ def view_payload(pages=None):
     }}
 
 
+def discovery_outcome(bvids=None, source="tikhub_latest_page", degraded=False):
+    values = list(bvids or ["BV1TEST"])
+    return {
+        "bvids": values,
+        "discovered_bvids": values,
+        "discovery_source": source,
+        "discovery_degraded": degraded,
+        "discovery_error": None,
+        "tikhub_warning": None,
+        "wbi_shadow_used": source == "wbi_shadow_fallback",
+        "wbi_reported_count": len(values) if source == "wbi_shadow_fallback" else 0,
+        "wbi_fetched_count": len(values) if source == "wbi_shadow_fallback" else 0,
+        "wbi_pages_fetched": 1 if source == "wbi_shadow_fallback" else 0,
+        "wbi_error": None,
+    }
+
+
 class FinalVideoCollectorTests(unittest.TestCase):
     def test_multi_part_calls_view_once_and_online_only_for_first_cid(self):
         with patch.dict(final.os.environ, {"BILIBILI_DIRECT_MIN_INTERVAL": "0"}), \
@@ -205,13 +222,16 @@ class FinalVideoCollectorTests(unittest.TestCase):
     def test_discovery_calls_tikhub_once_and_merges_known(self):
         connection = MagicMock()
         with patch.object(final, "known_bvids", return_value=["BVDB"]), \
-             patch.object(final.hourly, "fetch_tikhub_latest_bvids", return_value=["BVLIVE"]) as fetch:
-            bvids, live, degraded, error = final.discover(connection, Path("unused"), "token")
-        self.assertEqual(bvids, ["BVLIVE", "BVDB"])
-        self.assertEqual(live, ["BVLIVE"])
-        self.assertFalse(degraded)
-        self.assertIsNone(error)
+             patch.object(final.hourly, "fetch_tikhub_latest_bvids", return_value=["BVLIVE"]) as fetch, \
+             patch.object(final.direct, "fetch_all_upload_bvids") as shadow:
+            outcome = final.discover(connection, Path("unused"), "token")
+        self.assertEqual(outcome["bvids"], ["BVLIVE", "BVDB"])
+        self.assertEqual(outcome["discovered_bvids"], ["BVLIVE"])
+        self.assertEqual(outcome["discovery_source"], "tikhub_latest_page")
+        self.assertFalse(outcome["discovery_degraded"])
+        self.assertIsNone(outcome["discovery_error"])
         fetch.assert_called_once_with("token")
+        shadow.assert_not_called()
 
     def test_default_ignored_bvid_is_filtered_before_http(self):
         with patch.object(final.direct, "request_json_with_retries") as view:
@@ -224,15 +244,59 @@ class FinalVideoCollectorTests(unittest.TestCase):
         self.assertEqual(final.collection_status({"failures": []}, True), "partial")
         self.assertEqual(final.collection_status({"failures": []}, False), "completed")
 
-    def test_empty_tikhub_result_records_error(self):
+    def test_tikhub_400_uses_complete_wbi_shadow_and_keeps_completed_status(self):
         with patch.object(final, "known_bvids", return_value=["BVDB"]), \
-             patch.object(final.hourly, "fetch_tikhub_latest_bvids", return_value=[]) as fetch:
-            bvids, live, degraded, error = final.discover(MagicMock(), Path("unused"), "token")
-        self.assertEqual(bvids, ["BVDB"])
-        self.assertEqual(live, [])
-        self.assertTrue(degraded)
-        self.assertIn("no BV", error)
+             patch.object(
+                 final.hourly, "fetch_tikhub_latest_bvids",
+                 side_effect=RuntimeError("TikHub HTTP 400"),
+             ) as fetch, \
+             patch.object(final.direct, "fetch_all_upload_bvids", return_value={
+                 "reported_count": 2,
+                 "fetched_count": 2,
+                 "pages_fetched": 1,
+                 "bvids": ["BVNEW", "BVDB"],
+             }) as shadow:
+            outcome = final.discover(MagicMock(), Path("unused"), "token")
+        self.assertEqual(outcome["bvids"], ["BVNEW", "BVDB"])
+        self.assertEqual(outcome["discovery_source"], "wbi_shadow_fallback")
+        self.assertFalse(outcome["discovery_degraded"])
+        self.assertIn("HTTP 400", outcome["tikhub_warning"])
+        self.assertEqual(outcome["wbi_fetched_count"], 2)
+        self.assertEqual(final.collection_status({"failures": []}, False), "completed")
         fetch.assert_called_once_with("token")
+        shadow.assert_called_once_with(uid=final.direct.DEFAULT_UID, page_size=42)
+
+    def test_empty_tikhub_uses_wbi_shadow(self):
+        with patch.object(final, "known_bvids", return_value=["BVDB"]), \
+             patch.object(final.hourly, "fetch_tikhub_latest_bvids", return_value=[]), \
+             patch.object(final.direct, "fetch_all_upload_bvids", return_value={
+                 "reported_count": 1,
+                 "fetched_count": 1,
+                 "pages_fetched": 1,
+                 "bvids": ["BVNEW"],
+             }):
+            outcome = final.discover(MagicMock(), Path("unused"), "token")
+        self.assertEqual(outcome["bvids"], ["BVNEW", "BVDB"])
+        self.assertEqual(outcome["discovery_source"], "wbi_shadow_fallback")
+        self.assertIn("no BV", outcome["tikhub_warning"])
+        self.assertFalse(outcome["discovery_degraded"])
+
+    def test_both_discovery_routes_fail_and_known_bvids_are_partial_fallback(self):
+        with patch.object(final, "known_bvids", return_value=["BVDB"]), \
+             patch.object(
+                 final.hourly, "fetch_tikhub_latest_bvids",
+                 side_effect=RuntimeError("TikHub HTTP 400"),
+             ), \
+             patch.object(
+                 final.direct, "fetch_all_upload_bvids",
+                 side_effect=final.direct.BilibiliDirectError("HTTP 412"),
+             ):
+            outcome = final.discover(MagicMock(), Path("unused"), "token")
+        self.assertEqual(outcome["bvids"], ["BVDB"])
+        self.assertEqual(outcome["discovery_source"], "known_bvid_fallback")
+        self.assertTrue(outcome["discovery_degraded"])
+        self.assertIn("TikHub", outcome["discovery_error"])
+        self.assertIn("WBI", outcome["discovery_error"])
 
     def test_independent_lock_name_is_used(self):
         cursor = MagicMock()
@@ -298,9 +362,40 @@ class FinalVideoCollectorTests(unittest.TestCase):
             "在线人数快照数：168",
             "TikHub用途：仅发现新增BV",
             "TikHub调用次数：1",
+            "新增BV发现方式：未执行",
             "视频明细、第一分P在线：B站直连接口",
             "失败BV：BVVIEWFAIL,BVONLINEFAIL",
         ])
+
+    def test_feishu_reports_successful_wbi_shadow_without_an_exception(self):
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps({"code": 0}).encode()
+        result = {
+            "status": "completed",
+            "input_video_count": 171,
+            "video_success_count": 171,
+            "online_success_count": 171,
+            "failed_bvids": [],
+            "db_write": {"status": "committed"},
+            "discovery_source": "wbi_shadow_fallback",
+            "wbi_shadow_used": True,
+            "wbi_fetched_count": 171,
+            "wbi_pages_fetched": 5,
+            "tikhub_warning": "RuntimeError: TikHub HTTP 400",
+        }
+        with patch.dict(
+            final.os.environ, {"FEISHU_WEBHOOK": "https://example/hook"}, clear=True
+        ), patch.object(
+            final.urllib.request, "urlopen", return_value=response
+        ) as urlopen:
+            final.send_feishu(result)
+        text = json.loads(
+            urlopen.call_args.args[0].data.decode("utf-8")
+        )["content"]["text"]
+        self.assertIn("新增BV发现方式：WBI影子兜底", text)
+        self.assertIn("WBI影子兜底：171个视频，5页", text)
+        self.assertIn("TikHub警告：RuntimeError: TikHub HTTP 400", text)
+        self.assertNotIn("异常：", text)
 
     def test_feishu_uses_none_when_there_are_no_failed_bvids(self):
         response = MagicMock()
@@ -370,7 +465,7 @@ class FinalVideoCollectorTests(unittest.TestCase):
                  patch.object(final, "acquire_lock", side_effect=lambda _c: events.append("lock") or True), \
                  patch.object(final, "validate_schema", side_effect=lambda _c: events.append("validate")), \
                  patch.object(final, "initialize_schema") as initialize, \
-                 patch.object(final, "discover", return_value=(["BV1TEST"], ["BV1TEST"], False, None)), \
+                 patch.object(final, "discover", return_value=discovery_outcome()), \
                  patch.object(final, "collect", return_value=collected), \
                  patch.object(final, "persist_transactionally") as persist, \
                  patch.object(final, "cleanup_connection"), \

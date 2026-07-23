@@ -433,20 +433,73 @@ def known_bvids(connection: Any, input_path: Path) -> list[str]:
     return list(dict.fromkeys(values))
 
 
-def discover(connection: Any, input_path: Path, token: str,
-             limit: int | None = None) -> tuple[list[str], list[str], bool, str | None]:
-    """Make exactly one TikHub call, then merge returned and durable known BV ids."""
+def discover(
+    connection: Any, input_path: Path, token: str, limit: int | None = None
+) -> dict[str, Any]:
+    """Use TikHub once, then a complete dynamic-WBI shadow list before known-BV fallback."""
     known = known_bvids(connection, input_path)
-    error = None
+    tikhub_warning = None
     try:
-        live = hourly.fetch_tikhub_latest_bvids(token)
-        if not live:
-            error = "TikHub returned no BV on page 1"
+        tikhub_bvids = hourly.fetch_tikhub_latest_bvids(token)
+        if not tikhub_bvids:
+            tikhub_warning = "TikHub returned no BV on page 1"
     except Exception as exc:
-        live = []
-        error = f"{type(exc).__name__}: {exc}"
-    merged = live + [bvid for bvid in known if bvid not in live]
-    return (merged[:limit] if limit else merged, live, bool(error or not live), error)
+        tikhub_bvids = []
+        tikhub_warning = f"{type(exc).__name__}: {exc}"
+    if tikhub_bvids:
+        merged = tikhub_bvids + [
+            bvid for bvid in known if bvid not in tikhub_bvids
+        ]
+        return {
+            "bvids": merged[:limit] if limit else merged,
+            "discovered_bvids": tikhub_bvids,
+            "discovery_source": "tikhub_latest_page",
+            "discovery_degraded": False,
+            "discovery_error": None,
+            "tikhub_warning": None,
+            "wbi_shadow_used": False,
+            "wbi_reported_count": 0,
+            "wbi_fetched_count": 0,
+            "wbi_pages_fetched": 0,
+            "wbi_error": None,
+        }
+
+    try:
+        shadow = direct.fetch_all_upload_bvids(uid=direct.DEFAULT_UID, page_size=42)
+        wbi_bvids = list(shadow["bvids"])
+        merged = wbi_bvids + [bvid for bvid in known if bvid not in wbi_bvids]
+        return {
+            "bvids": merged[:limit] if limit else merged,
+            "discovered_bvids": wbi_bvids,
+            "discovery_source": "wbi_shadow_fallback",
+            "discovery_degraded": False,
+            "discovery_error": None,
+            "tikhub_warning": tikhub_warning,
+            "wbi_shadow_used": True,
+            "wbi_reported_count": int(shadow["reported_count"]),
+            "wbi_fetched_count": int(shadow["fetched_count"]),
+            "wbi_pages_fetched": int(shadow["pages_fetched"]),
+            "wbi_error": None,
+        }
+    except Exception as exc:
+        wbi_error = f"{type(exc).__name__}: {exc}"
+    discovery_error = (
+        f"TikHub discovery failed: {tikhub_warning}; "
+        f"WBI shadow discovery failed: {wbi_error}"
+    )
+    return {
+        "bvids": known[:limit] if limit else known,
+        "discovered_bvids": [],
+        "discovery_source": "known_bvid_fallback",
+        "discovery_degraded": True,
+        "discovery_error": discovery_error,
+        "tikhub_warning": tikhub_warning,
+        "wbi_shadow_used": True,
+        "wbi_reported_count": 0,
+        "wbi_fetched_count": 0,
+        "wbi_pages_fetched": 0,
+        "wbi_error": wbi_error,
+    }
 
 
 def save_to_db(result: dict[str, Any], connection: Any) -> None:
@@ -496,7 +549,7 @@ def persist_transactionally(result: dict[str, Any], connection: Any) -> None:
 
 
 def collection_status(result: dict[str, Any], discovery_degraded: bool) -> str:
-    """A failed/empty TikHub discovery makes the run partial even if fallback BV succeeds."""
+    """Only failed video collection or failure of both discovery routes is partial."""
     return "completed" if not result.get("failures") and not discovery_degraded else "partial"
 
 
@@ -543,6 +596,12 @@ def send_feishu(result: dict[str, Any]) -> None:
     video_success_count = int(result.get("video_success_count", 0) or 0)
     estimated_direct_requests = input_video_count + video_success_count
     failed_bvids = ",".join(result.get("failed_bvids") or []) or "无"
+    discovery_labels = {
+        "tikhub_latest_page": "TikHub最新一页",
+        "wbi_shadow_fallback": "WBI影子兜底",
+        "known_bvid_fallback": "数据库已知BV兜底",
+    }
+    discovery_source = result.get("discovery_source", "未执行")
     lines = [
         heading,
         f"服务器：{server_label}",
@@ -559,9 +618,20 @@ def send_feishu(result: dict[str, Any]) -> None:
         f"在线人数快照数：{result.get('online_success_count', 0)}",
         "TikHub用途：仅发现新增BV",
         f"TikHub调用次数：{result.get('tikhub_api_calls', 0)}",
+        f"新增BV发现方式：{discovery_labels.get(discovery_source, discovery_source)}",
         "视频明细、第一分P在线：B站直连接口",
         f"失败BV：{failed_bvids}",
     ]
+    if result.get("wbi_shadow_used") and result.get("wbi_fetched_count"):
+        lines.append(
+            "WBI影子兜底："
+            f"{result.get('wbi_fetched_count', 0)}个视频，"
+            f"{result.get('wbi_pages_fetched', 0)}页"
+        )
+    if result.get("tikhub_warning"):
+        lines.append(f"TikHub警告：{result['tikhub_warning']}")
+    if result.get("wbi_error"):
+        lines.append(f"WBI兜底失败：{result['wbi_error']}")
     db_status = db_write.get("status", "not_attempted")
     if db_status != "committed":
         lines.append(f"数据库提交状态：{db_status}")
@@ -639,19 +709,29 @@ def main() -> int:
             token = os.environ.get("TIKHUB_API_KEY")
             if not token:
                 raise RuntimeError("Missing required environment variable: TIKHUB_API_KEY")
-            bvids, live, degraded, discovery_error = discover(
-                connection, Path(args.input), token, args.limit_videos)
-            result = collect(bvids)
+            discovery = discover(
+                connection, Path(args.input), token, args.limit_videos
+            )
+            result = collect(discovery["bvids"])
             result.update({"mode": mode, "tikhub_api_calls": 1,
-                           "tikhub_returned_bvid_count": len(live),
-                           "tikhub_returned_bvids": live,
+                           "tikhub_returned_bvid_count":
+                               len(discovery["discovered_bvids"])
+                               if discovery["discovery_source"] == "tikhub_latest_page"
+                               else 0,
+                           "tikhub_returned_bvids":
+                               discovery["discovered_bvids"]
+                               if discovery["discovery_source"] == "tikhub_latest_page"
+                               else [],
                            "target_database": db_config["database"],
                            "schema_init": {"status": "not_requested"},
                            "schema_validation": {"status": "ready"},
-                           "discovery_degraded": degraded, "discovery_error": discovery_error})
+                           **{key: value for key, value in discovery.items()
+                              if key != "bvids"}})
             data_write_attempted = True
             persist_transactionally(result, connection)
-            result["status"] = collection_status(result, degraded)
+            result["status"] = collection_status(
+                result, bool(discovery["discovery_degraded"])
+            )
             result["db_write"] = {"database": db_config["database"], "tables": ["videos", "video_metric_snapshot"],
                                   "status": "committed"}
             exit_code = exit_code_for_status(result["status"])

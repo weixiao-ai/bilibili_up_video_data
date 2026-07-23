@@ -57,7 +57,7 @@ def parse_tikhub_post_bvids(response: Any) -> list[str]:
 
 def fetch_tikhub_latest_bvids(token: str) -> list[str]:
     """Call TikHub exactly once for page 1 of the creator upload list."""
-    params = {"uid": direct.DEFAULT_UID, "page": 1, "order": "pubdate"}
+    params = {"uid": direct.DEFAULT_UID, "pn": 1, "order": "pubdate"}
     url = TIKHUB_BASE_URL + TIKHUB_POST_PATH + "?" + urllib.parse.urlencode(params)
     request = urllib.request.Request(
         url,

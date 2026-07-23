@@ -6,7 +6,7 @@
 
 1. `bilibili-collector.timer` 在北京时间每个整点触发一次 oneshot 服务。
 2. 入口连接目标 MySQL，并用 MySQL 命名锁防止同一任务重叠。
-3. 每轮只调用 **1 次 TikHub** 投稿列表接口，目的仅是发现最新一页中的新增 BV；随后与 `videos`、`video_metric_snapshot` 已有 BV 合并，防止旧稿件丢失。TikHub 失败时仍会采集数据库已有 BV，但任务标记为 `partial`。
+3. 每轮只调用 **1 次 TikHub** 投稿列表接口，目的仅是发现最新一页中的新增 BV；随后与 `videos`、`video_metric_snapshot` 已有 BV 合并，防止旧稿件丢失。TikHub 失败或返回空列表时，自动用动态 WBI 影子链路（实时读取 `/x/web-interface/nav` 的密钥并生成 `w_rid`）全量翻页发现 BV。只有 TikHub 和 WBI 同时失败时，才退回数据库已知 BV 并将任务标记为 `partial`。
 4. 对每个 BV 直连 B站视频详情接口 `/x/web-interface/view`，一次取得视频标题、发布时间、累计播放、点赞、投币、收藏、分享、评论、弹幕、分P列表等公开字段。
 5. 仅取详情返回的第一分P CID，再直连 `/x/player/online/total` 获取该视频采集时点的 `total_online_count`。这个数不跨分P累加。
 6. 一个事务内 upsert `videos`，并向 `video_metric_snapshot` 写入本轮每 BV 一行的指标快照。任务不会写评论、弹幕、分P或独立在线快照表。
@@ -16,6 +16,8 @@
 
 ```text
 TikHub（每轮1次，仅发现BV）
+          ↓ 失败/空列表
+动态 WBI 影子全量发现
           ↓
 B站直连详情 + 第一分P在线
           ↓
@@ -54,7 +56,7 @@ videos + video_metric_snapshot
 - `BILIBILI_VIEW_RETRIES`、`BILIBILI_VIEW_TIMEOUT`
 - `BILIBILI_ONLINE_RETRIES`、`BILIBILI_ONLINE_TIMEOUT`
 - `BILIBILI_IGNORED_BVIDS`：逗号或空白分隔的额外忽略 BV
-- `BILIBILI_COOKIE`：详情/在线接口通常不需要；只有运维明确需要时才在服务器环境文件中放短期值，绝不写入仓库或日志
+- `BILIBILI_COOKIE`：WBI 影子发现的风控凭据，只能保存在服务器环境文件中，绝不写入仓库或日志。Cookie 失效时 TikHub 主链仍可工作，但 WBI 影子兜底会失败；应监控飞书中的 WBI 失败提示并及时轮换
 
 只有人工显式运行 `--init-schema` 时，入口才执行两张表的 `CREATE TABLE IF NOT EXISTS` 以及字段、备注和索引修复；默认小时入口只读校验结构后执行业务采集，不运行任何 CREATE 或 ALTER。采集账户仍需具备初始化所需的建表/变更权限和日常查询/写入权限；看板服务应继续使用独立的只读账户。
 

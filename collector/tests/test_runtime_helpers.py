@@ -1,4 +1,6 @@
+import json
 import os
+import urllib.parse
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -14,6 +16,45 @@ from time_utils import beijing_now, epoch_to_beijing
 
 
 class RuntimeHelperTests(unittest.TestCase):
+    def test_tikhub_request_uses_pn_not_page(self):
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps(
+            {"code": 200, "data": {"code": 0, "data": {"list": {"vlist": []}}}}
+        ).encode()
+        with patch.object(hourly.urllib.request, "urlopen", return_value=response) as urlopen:
+            hourly.fetch_tikhub_latest_bvids("token")
+        query = urllib.parse.parse_qs(
+            urllib.parse.urlparse(urlopen.call_args.args[0].full_url).query
+        )
+        self.assertEqual(query["pn"], ["1"])
+        self.assertNotIn("page", query)
+
+    def test_wbi_shadow_fetches_every_page_and_verifies_count(self):
+        keys = direct.WbiKeys("7cd084941338484aae1ad9425b84077c", "4932caff0ff746eab6f01bf08b70ac45")
+        pages = [
+            {"reported_count": 3, "bvids": ["BV1", "BV2"]},
+            {"reported_count": 3, "bvids": ["BV3"]},
+        ]
+        with patch.object(direct, "fetch_wbi_keys", return_value=keys), \
+             patch.object(direct, "fetch_upload_page", side_effect=pages) as fetch, \
+             patch.object(direct.time, "sleep"):
+            result = direct.fetch_all_upload_bvids(uid=86758610, page_size=2)
+        self.assertEqual(result["bvids"], ["BV1", "BV2", "BV3"])
+        self.assertEqual(result["reported_count"], 3)
+        self.assertEqual(result["pages_fetched"], 2)
+        self.assertEqual(fetch.call_count, 2)
+
+    def test_wbi_shadow_rejects_incomplete_result(self):
+        keys = direct.WbiKeys("7cd084941338484aae1ad9425b84077c", "4932caff0ff746eab6f01bf08b70ac45")
+        with patch.object(direct, "fetch_wbi_keys", return_value=keys), \
+             patch.object(
+                 direct,
+                 "fetch_upload_page",
+                 return_value={"reported_count": 3, "bvids": ["BV1", "BV2"]},
+             ), patch.object(direct.time, "sleep"):
+            with self.assertRaises(direct.BilibiliDirectError):
+                direct.fetch_all_upload_bvids(uid=86758610, page_size=2)
+
     def test_database_config_requires_explicit_deployment_variables(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(RuntimeError):
